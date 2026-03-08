@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Arena Shooter 3D</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; }
+    canvas { display: block; }
+
+    .health-container {
+      position: fixed; top: 20px; padding: 10px 16px;
+      background: rgba(0,0,0,0.65); border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.15);
+    }
+    #player-hud { left: 20px; }
+    #enemy-hud  { right: 20px; }
+    .hud-label { font-size: 12px; letter-spacing: 2px; margin-bottom: 6px; text-transform: uppercase; }
+    #player-hud .hud-label { color: #4af; }
+    #enemy-hud  .hud-label { color: #f44; text-align: right; }
+    .health-bar-bg { width: 180px; height: 14px; background: rgba(255,255,255,0.1); border-radius: 7px; overflow: hidden; }
+    .health-bar-fill { height: 100%; border-radius: 7px; transition: width 0.15s ease; }
+    #player-fill { background: linear-gradient(90deg, #2af, #06f); width: 100%; }
+    #enemy-fill  { background: linear-gradient(90deg, #f62, #f22); width: 100%; }
+    .health-text { font-size: 11px; margin-top: 4px; color: rgba(255,255,255,0.6); }
+    #enemy-hud .health-text { text-align: right; }
+
+    #crosshair {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 24px; height: 24px; pointer-events: none;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: rgba(255,255,255,0.85); border-radius: 2px;
+    }
+    #crosshair::before { width: 2px; height: 24px; left: 11px; top: 0; }
+    #crosshair::after  { width: 24px; height: 2px; left: 0; top: 11px; }
+
+    #ammo {
+      position: fixed; bottom: 24px; right: 24px;
+      color: #fff; font-size: 24px; font-weight: bold;
+      text-shadow: 0 0 10px rgba(100,200,255,0.8);
+      background: rgba(0,0,0,0.5); padding: 8px 16px;
+      border-radius: 6px; border: 1px solid rgba(100,200,255,0.3);
+    }
+
+    #controls {
+      position: fixed; bottom: 24px; left: 24px;
+      color: rgba(255,255,255,0.4); font-size: 12px;
+      background: rgba(0,0,0,0.5); padding: 10px 14px;
+      border-radius: 6px; line-height: 1.9;
+    }
+
+    #overlay {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.88); z-index: 100;
+    }
+    #overlay h1 {
+      font-size: 60px; font-weight: 900;
+      letter-spacing: 6px; margin-bottom: 14px; text-transform: uppercase;
+    }
+    #overlay.start h1 { color: #fff; text-shadow: 0 0 24px rgba(255,255,255,0.4); }
+    #overlay.win  h1  { color: #4af; text-shadow: 0 0 30px #4af; }
+    #overlay.lose h1  { color: #f44; text-shadow: 0 0 30px #f44; }
+    #overlay p { color: rgba(255,255,255,0.55); font-size: 17px; margin-bottom: 36px; }
+    #overlay button {
+      background: transparent; border: 2px solid #fff; color: #fff;
+      font-size: 15px; font-family: 'Courier New', monospace;
+      letter-spacing: 3px; padding: 14px 44px; cursor: pointer;
+      text-transform: uppercase; border-radius: 4px; transition: all 0.2s;
+    }
+    #overlay button:hover { background: #fff; color: #000; }
+
+    #hit-flash {
+      position: fixed; inset: 0; pointer-events: none;
+      background: rgba(255,0,0,0.28); opacity: 0;
+      transition: opacity 0.1s; z-index: 50;
+    }
+  </style>
+</head>
+<body>
+
+<!-- HUD -->
+<div class="health-container" id="player-hud">
+  <div class="hud-label">You</div>
+  <div class="health-bar-bg"><div class="health-bar-fill" id="player-fill"></div></div>
+  <div class="health-text" id="player-hp">100 HP</div>
+</div>
+
+<div class="health-container" id="enemy-hud">
+  <div class="hud-label">Enemy</div>
+  <div class="health-bar-bg"><div class="health-bar-fill" id="enemy-fill"></div></div>
+  <div class="health-text" id="enemy-hp">100 HP</div>
+</div>
+
+<div id="crosshair"></div>
+<div id="ammo">■ READY</div>
+<div id="controls">↑ ↓ &nbsp;Move &nbsp;|&nbsp; ← → &nbsp;Turn<br>SPACE &nbsp;Shoot</div>
+<div id="hit-flash"></div>
+
+<!-- Start / End Screen -->
+<div id="overlay" class="start">
+  <h1>Arena Shooter</h1>
+  <p>One-on-one combat · Eliminate the enemy to win</p>
+  <button id="start-btn">Start Game</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ── RENDERER & SCENE ────────────────────────────────────────────────────────
+const scene    = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0d1a);
+scene.fog        = new THREE.FogExp2(0x0d0d1a, 0.032);
+
+const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 200);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.insertBefore(renderer.domElement, document.body.firstChild);
+
+// Camera must be in scene so viewmodel children render
+scene.add(camera);
+
+// ── VIEWMODEL GUN ────────────────────────────────────────────────────────────
+const viewGun = new THREE.Group();
+
+// Slide / upper receiver
+const vmSlide = new THREE.Mesh(
+  new THREE.BoxGeometry(0.09, 0.09, 0.5),
+  new THREE.MeshLambertMaterial({ color: 0x555555 })
+);
+vmSlide.position.set(0, 0, -0.25);
+viewGun.add(vmSlide);
+
+// Barrel
+const vmBarrel = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.03, 0.03, 0.55, 8),
+  new THREE.MeshLambertMaterial({ color: 0x777777 })
+);
+vmBarrel.rotation.x = Math.PI / 2;
+vmBarrel.position.set(0, 0.01, -0.52);
+viewGun.add(vmBarrel);
+
+// Grip
+const vmGrip = new THREE.Mesh(
+  new THREE.BoxGeometry(0.08, 0.18, 0.12),
+  new THREE.MeshLambertMaterial({ color: 0x333333 })
+);
+vmGrip.position.set(0, -0.13, -0.08);
+viewGun.add(vmGrip);
+
+// Trigger guard
+const vmGuard = new THREE.Mesh(
+  new THREE.BoxGeometry(0.06, 0.04, 0.1),
+  new THREE.MeshLambertMaterial({ color: 0x444444 })
+);
+vmGuard.position.set(0, -0.07, -0.12);
+viewGun.add(vmGuard);
+
+// Muzzle flash (viewmodel)
+const vmFlash = new THREE.Mesh(
+  new THREE.SphereGeometry(0.07, 6, 6),
+  new THREE.MeshBasicMaterial({ color: 0xffdd44 })
+);
+vmFlash.position.set(0, 0, -0.82);
+vmFlash.visible = false;
+viewGun.add(vmFlash);
+const vmFlashLight = new THREE.PointLight(0xffaa00, 3, 2);
+vmFlashLight.position.set(0, 0, -0.82);
+vmFlashLight.visible = false;
+viewGun.add(vmFlashLight);
+
+// Rest position and attach to camera
+viewGun.position.set(0.28, -0.22, -0.55);
+camera.add(viewGun);
+
+let recoil = 0; // recoil animation state
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ── LIGHTS ──────────────────────────────────────────────────────────────────
+scene.add(new THREE.AmbientLight(0x223355, 3));
+
+const sun = new THREE.DirectionalLight(0x8899ff, 2);
+sun.position.set(8, 20, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35 });
+scene.add(sun);
+
+[[0x4466ff, -15, 1, -15], [0xff4444, 15, 1, 15],
+ [0x44ff88,  15, 1, -15], [0xff8844,-15, 1,  15]].forEach(([c,x,y,z]) => {
+  const l = new THREE.PointLight(c, 1.8, 22);
+  l.position.set(x, y, z);
+  scene.add(l);
+});
+
+// ── ARENA ───────────────────────────────────────────────────────────────────
+const A = 18; // half-size
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(A*2, A*2, 24, 24),
+  new THREE.MeshLambertMaterial({ color: 0x1a2a1a })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+scene.add(new THREE.GridHelper(A*2, 22, 0x224422, 0x1a2a1a));
+
+function wall(w, h, d, x, y, z, col = 0x334455) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshLambertMaterial({ color: col })
+  );
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  scene.add(m);
+  return m;
+}
+
+const WH = 4;
+wall(A*2+2, WH, 1,  0, WH/2,  A);
+wall(A*2+2, WH, 1,  0, WH/2, -A);
+wall(1, WH, A*2, -A, WH/2, 0);
+wall(1, WH, A*2,  A, WH/2, 0);
+
+// Battlements
+for (let i = -A+2; i <= A-2; i += 4) {
+  wall(1.5,1.5,1, i, WH+0.75,  A);
+  wall(1.5,1.5,1, i, WH+0.75, -A);
+  wall(1,1.5,1.5, -A, WH+0.75, i);
+  wall(1,1.5,1.5,  A, WH+0.75, i);
+}
+
+// Obstacles (store bounds for collision)
+const OBS = [];
+function obstacle(w, h, d, x, z) {
+  wall(w, h, d, x, h/2, z, 0x445566);
+  OBS.push({ x, z, hw: w/2 + 0.55, hd: d/2 + 0.55 });
+}
+obstacle(4, 2.5, 4,  0,  0);
+obstacle(2, 3,   2,  8,  6);  obstacle(2, 3, 2, -8, -6);
+obstacle(2, 3,   2,  8, -6);  obstacle(2, 3, 2, -8,  6);
+obstacle(1.5,4,1.5,  0, 10);  obstacle(1.5,4,1.5, 0,-10);
+
+// ── CHARACTER FACTORY ───────────────────────────────────────────────────────
+function makeChar(bodyCol, headCol) {
+  const g = new THREE.Group();
+
+  const addMesh = (geo, col, x, y, z) => {
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: col }));
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  addMesh(new THREE.BoxGeometry(0.75, 1.0, 0.5), bodyCol,  0, 0.9, 0); // body
+  addMesh(new THREE.BoxGeometry(0.5, 0.5, 0.5),  headCol,  0, 1.65, 0); // head
+  g.legL = addMesh(new THREE.BoxGeometry(0.28, 0.75, 0.3), bodyCol, -0.2, 0.35, 0);
+  g.legR = addMesh(new THREE.BoxGeometry(0.28, 0.75, 0.3), bodyCol,  0.2, 0.35, 0);
+  addMesh(new THREE.CylinderGeometry(0.07,0.07,0.9,8), 0x888888, 0.3, 1.1, -0.7)
+    .rotation.x = Math.PI / 2; // gun barrel already rotated via Euler below
+  // fix rotation on barrel
+  g.children[4].rotation.x = Math.PI / 2;
+
+  const flash = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15,6,6),
+    new THREE.MeshBasicMaterial({ color: 0xffdd44 })
+  );
+  flash.position.set(0.3, 1.1, -1.15);
+  flash.visible = false;
+  g.add(flash);
+  g.flash = flash;
+
+  return g;
+}
+
+// ── PLAYER ──────────────────────────────────────────────────────────────────
+const PM = makeChar(0x2255cc, 0x4488ff);
+PM.position.set(-12, 0, 0);
+scene.add(PM);
+
+const player = { mesh: PM, health: 100, speed: 0.13, rotSpd: 0.055, cd: 0, rate: 18, alive: true };
+
+// ── ENEMY ───────────────────────────────────────────────────────────────────
+const EM = makeChar(0xcc2222, 0xff4444);
+EM.position.set(12, 0, 0);
+EM.rotation.y = Math.PI;
+scene.add(EM);
+
+const enemy = {
+  mesh: EM, health: 100, speed: 0.07, cd: 0, rate: 65, alive: true,
+  state: 'approach', strafeDir: 1, timer: 0
+};
+
+// ── BULLETS ─────────────────────────────────────────────────────────────────
+const bullets = [];
+const BSPD = 0.55, BDMG = 15, BRANGE = 60;
+
+function shoot(src, owner) {
+  const ry  = src.mesh.rotation.y;
+  const dir = new THREE.Vector3(-Math.sin(ry), 0, -Math.cos(ry));
+
+  const col  = owner === 'player' ? 0x88ddff : 0xff5522;
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.13, 6, 6),
+    new THREE.MeshBasicMaterial({ color: col })
+  );
+  const light = new THREE.PointLight(col, 2.5, 5);
+  mesh.add(light);
+
+  if (owner === 'player') {
+    // Spawn from camera / eye position
+    mesh.position.copy(camera.position);
+    mesh.position.addScaledVector(dir, 0.6);
+    // Trigger viewmodel flash
+    vmFlash.visible = true;
+    vmFlashLight.visible = true;
+    recoil = 1;
+    setTimeout(() => { vmFlash.visible = false; vmFlashLight.visible = false; }, 80);
+  } else {
+    mesh.position.copy(src.mesh.position);
+    mesh.position.y += 1.1;
+    mesh.position.addScaledVector(dir, 1.0);
+    src.mesh.flash.visible = true;
+    setTimeout(() => { src.mesh.flash.visible = false; }, 70);
+  }
+
+  scene.add(mesh);
+  bullets.push({ mesh, dir, owner, dist: 0 });
+}
+
+function tickBullets() {
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.mesh.position.addScaledVector(b.dir, BSPD);
+    b.dist += BSPD;
+
+    const tgt = b.owner === 'player' ? enemy : player;
+    const hit = tgt.alive &&
+      b.mesh.position.distanceTo(tgt.mesh.position.clone().setY(b.mesh.position.y)) < 1.15;
+
+    const p = b.mesh.position;
+    const oob = b.dist > BRANGE || Math.abs(p.x) > A-0.5 || Math.abs(p.z) > A-0.5;
+
+    if (hit) {
+      damage(tgt, BDMG, b.owner === 'enemy');
+      scene.remove(b.mesh);
+      bullets.splice(i, 1);
+    } else if (oob) {
+      scene.remove(b.mesh);
+      bullets.splice(i, 1);
+    }
+  }
+}
+
+// ── HUD & DAMAGE ────────────────────────────────────────────────────────────
+function damage(tgt, amt, flash) {
+  if (!tgt.alive) return;
+  tgt.health = Math.max(0, tgt.health - amt);
+  refreshHUD();
+  if (flash) {
+    const el = document.getElementById('hit-flash');
+    el.style.opacity = '1';
+    setTimeout(() => { el.style.opacity = '0'; }, 110);
+  }
+  if (tgt.health <= 0) die(tgt);
+}
+
+function refreshHUD() {
+  const ph = Math.max(0, player.health), eh = Math.max(0, enemy.health);
+  document.getElementById('player-fill').style.width = ph + '%';
+  document.getElementById('enemy-fill').style.width  = eh + '%';
+  document.getElementById('player-hp').textContent   = ph + ' HP';
+  document.getElementById('enemy-hp').textContent    = eh + ' HP';
+}
+
+function die(tgt) {
+  tgt.alive = false;
+  tgt.mesh.visible = false;
+  setTimeout(() => endGame(tgt === enemy ? 'win' : 'lose'), 600);
+}
+
+// ── INPUT ───────────────────────────────────────────────────────────────────
+const keys = {};
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))
+    e.preventDefault();
+});
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ── MOVEMENT HELPERS ────────────────────────────────────────────────────────
+function clamp(pos) {
+  const M = A - 0.8;
+  pos.x = Math.max(-M, Math.min(M, pos.x));
+  pos.z = Math.max(-M, Math.min(M, pos.z));
+}
+
+function blocked(nx, nz) {
+  return OBS.some(o => Math.abs(nx - o.x) < o.hw && Math.abs(nz - o.z) < o.hd);
+}
+
+function move(mesh, dx, dz) {
+  const nx = mesh.position.x + dx, nz = mesh.position.z + dz;
+  if (!blocked(nx, nz)) { mesh.position.x = nx; mesh.position.z = nz; }
+  else if (!blocked(mesh.position.x + dx, mesh.position.z)) mesh.position.x += dx;
+  else if (!blocked(mesh.position.x, mesh.position.z + dz)) mesh.position.z += dz;
+  clamp(mesh.position);
+}
+
+// ── PLAYER TICK ─────────────────────────────────────────────────────────────
+function tickPlayer() {
+  if (!player.alive) return;
+  if (keys['ArrowLeft'])  PM.rotation.y += player.rotSpd;
+  if (keys['ArrowRight']) PM.rotation.y -= player.rotSpd;
+
+  const ry = PM.rotation.y;
+  const fx = -Math.sin(ry), fz = -Math.cos(ry);
+  if (keys['ArrowUp'])   move(PM,  fx * player.speed,  fz * player.speed);
+  if (keys['ArrowDown']) move(PM, -fx * player.speed, -fz * player.speed);
+
+  if (player.cd > 0) player.cd--;
+  if (keys['Space'] && player.cd <= 0) {
+    shoot(player, 'player');
+    player.cd = player.rate;
+  }
+
+  const ammoEl = document.getElementById('ammo');
+  ammoEl.textContent = player.cd > 0
+    ? '● ' + Math.ceil(player.cd / player.rate * 100) + '%'
+    : '■ READY';
+
+  // Viewmodel bob & recoil
+  const moving = keys['ArrowUp'] || keys['ArrowDown'];
+  const t = performance.now() * 0.012;
+  const bob = moving ? Math.sin(t * 1.8) * 0.012 : 0;
+  recoil *= 0.75; // decay recoil
+  viewGun.position.set(0.28, -0.22 + bob, -0.55 + recoil * 0.12);
+  viewGun.rotation.x = recoil * 0.18;
+}
+
+// ── ENEMY TICK ──────────────────────────────────────────────────────────────
+function tickEnemy() {
+  if (!enemy.alive || !player.alive) return;
+
+  const dx   = PM.position.x - EM.position.x;
+  const dz   = PM.position.z - EM.position.z;
+  const dist = Math.hypot(dx, dz);
+  const ang  = Math.atan2(-dx, -dz);
+
+  // Smoothly face player
+  let da = ang - EM.rotation.y;
+  while (da >  Math.PI) da -= Math.PI*2;
+  while (da < -Math.PI) da += Math.PI*2;
+  EM.rotation.y += da * 0.07;
+
+  // State machine
+  if (--enemy.timer <= 0) {
+    enemy.state     = dist > 7 ? 'approach' : (Math.random() > 0.4 ? 'strafe' : 'retreat');
+    enemy.strafeDir = Math.random() > 0.5 ? 1 : -1;
+    enemy.timer     = 55 + Math.random() * 90 | 0;
+  }
+
+  const fwd  = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
+  const side = new THREE.Vector3(-Math.cos(ang), 0,  Math.sin(ang));
+
+  if (enemy.state === 'approach' && dist > 5)
+    move(EM, fwd.x * enemy.speed, fwd.z * enemy.speed);
+  else if (enemy.state === 'strafe')
+    move(EM, side.x * enemy.speed * enemy.strafeDir, side.z * enemy.speed * enemy.strafeDir);
+  else if (enemy.state === 'retreat' && dist < 12)
+    move(EM, -fwd.x * enemy.speed, -fwd.z * enemy.speed);
+
+  // Shoot
+  if (enemy.cd > 0) enemy.cd--;
+  if (enemy.cd <= 0 && dist < 24) {
+    EM.rotation.y = ang + (Math.random() - 0.5) * 0.18;
+    shoot(enemy, 'enemy');
+    enemy.cd = enemy.rate + (Math.random() * 35 | 0);
+  }
+
+  // Leg bob
+  const t = performance.now() * 0.009;
+  EM.legL.rotation.x = Math.sin(t) * 0.3;
+  EM.legR.rotation.x = Math.sin(t + Math.PI) * 0.3;
+}
+
+// ── CAMERA (first-person) ───────────────────────────────────────────────────
+function tickCamera() {
+  // Place camera at player eye height, matching player yaw exactly
+  camera.position.set(PM.position.x, PM.position.y + 1.6, PM.position.z);
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = PM.rotation.y;
+  camera.rotation.x = 0;
+}
+
+// ── GAME FLOW ───────────────────────────────────────────────────────────────
+let running = false;
+
+function startGame() {
+  Object.assign(player, { health: 100, alive: true, cd: 0 });
+  PM.position.set(-12, 0, 0); PM.rotation.y = 0;
+  PM.visible = false; // first-person: player body hidden
+
+  Object.assign(enemy, { health: 100, alive: true, cd: 0, timer: 0, state: 'approach' });
+  EM.position.set(12, 0, 0); EM.rotation.y = Math.PI; EM.visible = true;
+
+  bullets.forEach(b => scene.remove(b.mesh));
+  bullets.length = 0;
+
+  refreshHUD();
+  document.getElementById('overlay').style.display = 'none';
+  running = true;
+}
+
+function endGame(result) {
+  running = false;
+  const ov = document.getElementById('overlay');
+  ov.className = result;
+  ov.querySelector('h1').textContent = result === 'win' ? 'YOU WIN!' : 'GAME OVER';
+  ov.querySelector('p').textContent  = result === 'win'
+    ? 'Enemy eliminated. Well done, soldier.'
+    : 'You have been eliminated. Try again.';
+  ov.querySelector('button').textContent = 'Play Again';
+  ov.style.display = 'flex';
+}
+
+document.getElementById('start-btn').addEventListener('click', startGame);
+
+// ── LOOP ────────────────────────────────────────────────────────────────────
+(function loop() {
+  requestAnimationFrame(loop);
+  if (running) {
+    tickPlayer();
+    tickEnemy();
+    tickBullets();
+    tickCamera();
+  }
+  renderer.render(scene, camera);
+})();
+</script>
+</body>
+</html>
